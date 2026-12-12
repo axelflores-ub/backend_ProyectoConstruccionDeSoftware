@@ -86,11 +86,12 @@ def test_movimiento_rechazado_no_deja_registro_ni_cambia_stock(producto, usuario
     assert MovimientoInventario.objects.count() == 0
 
 
-def test_tipo_desconocido_lanza_value_error_y_no_modifica_nada(producto, usuario):
-    with pytest.raises(ValueError):
+def test_tipo_desconocido_da_error_de_validacion_y_no_modifica_nada(producto, usuario):
+    with pytest.raises(ValidationError) as error:
         services.registrar_movimiento(
             producto=producto, tipo="INVENTADO", cantidad=1, usuario=usuario
         )
+    assert error.value.detail["tipo"] == 'El tipo de movimiento "INVENTADO" no es válido.'
     producto.refresh_from_db()
     assert producto.stock_actual == 20
     assert MovimientoInventario.objects.count() == 0

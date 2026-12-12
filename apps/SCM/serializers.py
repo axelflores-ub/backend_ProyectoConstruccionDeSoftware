@@ -4,12 +4,59 @@ from apps.SCM import services
 from apps.SCM.models import MovimientoInventario, Producto, Rubro
 
 
+# Mensajes de error propios: cada uno dice qué campo falló y por qué, en vez
+# de los textos genéricos de DRF ("Este campo no puede estar en blanco.",
+# "Clave primaria \"0\" inválida - objeto no existe.", etc.).
+def _texto(campo, max_length=None):
+    mensajes = {
+        "required": f"Falta completar {campo}.",
+        "blank": f"Falta completar {campo}.",
+        "null": f"Falta completar {campo}.",
+        "invalid": f"{campo[0].upper()}{campo[1:]} no es un texto válido.",
+    }
+    if max_length:
+        mensajes["max_length"] = f"{campo[0].upper()}{campo[1:]} no puede tener más de {{max_length}} caracteres."
+    return {"error_messages": mensajes}
+
+
+def _entero(campo):
+    nombre = f"{campo[0].upper()}{campo[1:]}"
+    return {
+        "error_messages": {
+            "required": f"Falta completar {campo}.",
+            "null": f"Falta completar {campo}.",
+            "invalid": f"{nombre} tiene que ser un número entero.",
+            "max_string_length": f"{nombre} es demasiado grande.",
+            "max_value": f"{nombre} no puede ser mayor a {{max_value}}.",
+            "min_value": f"{nombre} no puede ser menor a {{min_value}}.",
+        }
+    }
+
+
+def _referencia(campo):
+    nombre = f"{campo[0].upper()}{campo[1:]}"
+    return {
+        "error_messages": {
+            "required": f"Falta elegir {campo}.",
+            "null": f"Falta elegir {campo}.",
+            "does_not_exist": f"{nombre} elegido no existe.",
+            "incorrect_type": f"{nombre} elegido no es válido.",
+        }
+    }
+
+
 class RubroSerializer(serializers.ModelSerializer):
     class Meta:
         model = Rubro
         fields = ["id", "nombre", "descripcion", "activo"]
         # El estado solo cambia a través de la baja lógica (DELETE).
         read_only_fields = ["activo"]
+        extra_kwargs = {
+            # La unicidad la valida validate_nombre (sin distinguir mayúsculas),
+            # así hay un solo mensaje para el nombre repetido.
+            "nombre": {**_texto("el nombre del rubro", max_length=True), "validators": []},
+            "descripcion": _texto("la descripción del rubro", max_length=True),
+        }
 
     def validate_nombre(self, value):
         value = value.strip()
@@ -17,7 +64,7 @@ class RubroSerializer(serializers.ModelSerializer):
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError("Ya existe un rubro con ese nombre.")
+            raise serializers.ValidationError(f'Ya existe un rubro llamado "{value}".')
         return value
 
     def update(self, instance, validated_data):
@@ -56,6 +103,24 @@ class ProductoSerializer(serializers.ModelSerializer):
         # El stock solo cambia a través de movimientos de inventario, y el
         # estado solo a través de la baja lógica (DELETE).
         read_only_fields = ["stock_actual", "activo"]
+        extra_kwargs = {
+            # La unicidad la valida validate_codigo, con un solo mensaje.
+            "codigo": {**_texto("el código del producto", max_length=True), "validators": []},
+            "nombre": _texto("el nombre del producto", max_length=True),
+            "descripcion": _texto("la descripción del producto", max_length=True),
+            "precio": {
+                "error_messages": {
+                    "invalid": "El precio tiene que ser un número.",
+                    "null": "Falta completar el precio.",
+                    "max_digits": "El precio no puede tener más de {max_digits} dígitos.",
+                    "max_whole_digits": "El precio no puede tener más de {max_whole_digits} dígitos enteros.",
+                    "max_decimal_places": "El precio no puede tener más de {max_decimal_places} decimales.",
+                    "max_string_length": "El precio es demasiado grande.",
+                }
+            },
+            "rubro": _referencia("el rubro"),
+            "stock_minimo": _entero("el stock mínimo"),
+        }
 
     def validate_codigo(self, value):
         value = value.strip()
@@ -65,7 +130,7 @@ class ProductoSerializer(serializers.ModelSerializer):
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError("Ya existe un producto con ese código.")
+            raise serializers.ValidationError(f'Ya existe un producto con el código "{value}".')
         return value
 
     def validate_precio(self, value):
@@ -114,6 +179,22 @@ class MovimientoInventarioSerializer(serializers.ModelSerializer):
             "observacion",
         ]
         read_only_fields = ["usuario", "fecha"]
+        extra_kwargs = {
+            "producto": _referencia("el producto"),
+            "tipo": {
+                "error_messages": {
+                    "required": "Falta elegir el tipo de movimiento.",
+                    "null": "Falta elegir el tipo de movimiento.",
+                    "blank": "Falta elegir el tipo de movimiento.",
+                    "invalid_choice": (
+                        'El tipo de movimiento "{input}" no es válido. '
+                        "Usá ENTRADA, SALIDA, AJUSTE o DEVOLUCION."
+                    ),
+                }
+            },
+            "cantidad": _entero("la cantidad"),
+            "observacion": _texto("la observación", max_length=True),
+        }
 
     def validate_cantidad(self, value):
         if value == 0:

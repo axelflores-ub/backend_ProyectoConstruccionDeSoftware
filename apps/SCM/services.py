@@ -25,7 +25,9 @@ def _delta_stock(tipo: str, cantidad: int) -> int:
         return abs(cantidad)
     if tipo in RESTAN_STOCK:
         return -abs(cantidad)
-    raise ValueError(f"Tipo de movimiento desconocido: {tipo}")
+    raise serializers.ValidationError(
+        {"tipo": f"El tipo de movimiento \"{tipo}\" no es válido."}
+    )
 
 
 @transaction.atomic
@@ -38,9 +40,17 @@ def registrar_movimiento(
     """
     producto = Producto.objects.select_for_update().get(pk=producto.pk)
 
-    nuevo_stock = producto.stock_actual + _delta_stock(tipo, cantidad)
+    delta = _delta_stock(tipo, cantidad)
+    nuevo_stock = producto.stock_actual + delta
     if nuevo_stock < 0:
-        raise serializers.ValidationError({"cantidad": "Stock insuficiente para este movimiento."})
+        raise serializers.ValidationError(
+            {
+                "cantidad": (
+                    f"Stock insuficiente para \"{producto.nombre}\": hay "
+                    f"{producto.stock_actual} y el movimiento descuenta {abs(delta)}."
+                )
+            }
+        )
 
     producto.stock_actual = nuevo_stock
     producto.save(update_fields=["stock_actual"])
