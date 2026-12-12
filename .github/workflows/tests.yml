@@ -1,0 +1,82 @@
+name: Tests
+
+# Vive solo en esta rama: main no tiene este archivo todavía. El job usa una
+# matriz de "ref" para traer y correr, dentro de la MISMA corrida, tanto el
+# código de main como el de esta rama, cada uno contra su propia base de
+# datos Postgres efímera (un contenedor por combinación de matriz, destruido
+# al terminar el job). Así se puede comparar main vs. la rama sin tocar main.
+#
+# Cada pata de la matriz fija un COMMIT exacto, no una rama que puede moverse:
+# - main: el SHA de main al momento de crear este workflow (si main avanza
+#   después, esta corrida sigue comparando contra el main de hoy; para
+#   comparar contra un main más nuevo hay que actualizar este SHA a mano).
+# - rama de trabajo: ${{ github.sha }}, el commit exacto que disparó esta
+#   corrida (se actualiza solo en cada push, nunca queda desactualizado).
+#
+# fail-fast: false hace que un fallo en una pata NO cancele la otra.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "fix/**"
+
+jobs:
+  pytest:
+    name: pytest (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ref: "7ea87bd87358ed88972b1b4ded25d1d4a65a4903" # main al momento de este workflow
+            label: main
+          - ref: ${{ github.sha }} # commit exacto que disparó esta corrida
+            label: rama-de-trabajo
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: corralonDB
+          POSTGRES_USER: corralon
+          POSTGRES_PASSWORD: "ci-test-only-1234567890"
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U corralon -d corralonDB"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://corralon:ci-test-only-1234567890@localhost:5432/corralonDB
+      DEBUG: "False"
+      SECRET_KEY: "ci-test-only-not-a-real-secret"
+
+    steps:
+      - name: Descargar ${{ matrix.label }} (${{ matrix.ref }})
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+
+      - name: Python 3.12 (la misma versión del Dockerfile)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias del proyecto (sin modificarlas)
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Aplicar migraciones contra la base temporal
+        run: python manage.py migrate
+
+      - name: Correr la suite completa
+        run: pytest -v --junitxml=reporte-pytest.xml
+
+      - name: Publicar el reporte (aprobados/fallidos/omitidos quedan en el XML)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-pytest-${{ matrix.label }}
+          path: reporte-pytest.xml
