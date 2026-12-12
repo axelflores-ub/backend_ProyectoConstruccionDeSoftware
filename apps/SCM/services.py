@@ -2,11 +2,20 @@
 
 from django.db import transaction
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 
-from apps.SCM.models import MovimientoInventario, Producto
+from apps.SCM.models import MovimientoInventario, Producto, Rubro
 
 SUMAN_STOCK = {MovimientoInventario.Tipo.ENTRADA, MovimientoInventario.Tipo.DEVOLUCION}
 RESTAN_STOCK = {MovimientoInventario.Tipo.SALIDA}
+
+
+class BajaBloqueada(APIException):
+    """Se usa para bloquear una baja lógica que violaría una regla de negocio."""
+
+    status_code = 409
+    default_detail = "No se puede realizar la baja en este momento."
+    default_code = "baja_bloqueada"
 
 
 def _delta_stock(tipo: str, cantidad: int) -> int:
@@ -69,3 +78,57 @@ def registrar_recepcion_orden_compra(orden, usuario) -> list[MovimientoInventari
             )
         )
     return movimientos
+
+
+@transaction.atomic
+def dar_de_baja_producto(producto: Producto) -> Producto:
+    """Baja lógica de un producto: nunca borra la fila, solo marca activo=False.
+
+    Bloquea si el producto tiene stock disponible. No valida operaciones
+    pendientes en Compras/Ventas (ver limitación documentada en el informe:
+    SCM no lee modelos de otros módulos). Idempotente: si ya está inactivo,
+    no vuelve a aplicar ninguna validación.
+    """
+    producto = Producto.objects.select_for_update().get(pk=producto.pk)
+    if not producto.activo:
+        return producto
+    if producto.stock_actual > 0:
+        raise BajaBloqueada("No se puede dar de baja un producto con stock disponible.")
+    producto.activo = False
+    producto.save(update_fields=["activo"])
+    return producto
+
+
+@transaction.atomic
+def dar_de_baja_rubro(rubro: Rubro) -> Rubro:
+    """Baja lógica de un rubro: nunca borra la fila, solo marca activo=False.
+
+    Bloquea si el rubro tiene algún producto activo asociado. No da de baja
+    en cascada a sus productos. Idempotente igual que dar_de_baja_producto.
+    """
+    rubro = Rubro.objects.select_for_update().get(pk=rubro.pk)
+    if not rubro.activo:
+        return rubro
+    if rubro.productos.filter(activo=True).exists():
+        raise BajaBloqueada("No se puede dar de baja un rubro con productos activos.")
+    rubro.activo = False
+    rubro.save(update_fields=["activo"])
+    return rubro
+
+
+def verificar_rubro_activo(rubro: Rubro | None) -> None:
+    """Rechaza asignar un producto activo a un rubro inactivo.
+
+    Re-lee el rubro con select_for_update(): debe llamarse dentro de la misma
+    transacción atómica que va a guardar el Producto, para serializarse
+    correctamente contra dar_de_baja_rubro() (que toma el mismo lock) y así
+    cerrar la ventana de carrera entre "dar de baja un rubro" y "crear o
+    reasignar un producto activo a ese rubro" al mismo tiempo.
+    """
+    if rubro is None:
+        return
+    rubro = Rubro.objects.select_for_update().get(pk=rubro.pk)
+    if not rubro.activo:
+        raise serializers.ValidationError(
+            {"rubro": "No se puede asignar un producto activo a un rubro inactivo."}
+        )

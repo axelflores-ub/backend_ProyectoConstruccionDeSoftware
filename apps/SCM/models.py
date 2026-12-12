@@ -11,6 +11,7 @@ from django.db import models
 class Rubro(models.Model):
     nombre = models.CharField(max_length=100, unique=True)
     descripcion = models.CharField(max_length=200, blank=True)
+    activo = models.BooleanField(default=True)
 
     class Meta:
         db_table = "rubro"
@@ -36,6 +37,7 @@ class Producto(models.Model):
     )
     stock_actual = models.IntegerField(default=0)
     stock_minimo = models.IntegerField(default=0)
+    activo = models.BooleanField(default=True)
 
     class Meta:
         db_table = "producto"
