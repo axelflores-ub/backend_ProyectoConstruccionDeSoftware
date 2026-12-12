@@ -4,6 +4,7 @@ from rest_framework import mixins, viewsets
 from rest_framework.filters import OrderingFilter, SearchFilter
 
 from apps.SCM import services
+from apps.SCM.errores import ErroresScmMixin
 from apps.SCM.models import MovimientoInventario, Producto, Rubro
 from apps.SCM.serializers import (
     MovimientoInventarioSerializer,
@@ -27,7 +28,7 @@ class OrderingConDesempate(OrderingFilter):
         return ordering
 
 
-class RubroViewSet(viewsets.ModelViewSet):
+class RubroViewSet(ErroresScmMixin, viewsets.ModelViewSet):
     queryset = Rubro.objects.all()
     serializer_class = RubroSerializer
     search_fields = ["nombre"]
@@ -47,7 +48,7 @@ class RubroViewSet(viewsets.ModelViewSet):
         services.dar_de_baja_rubro(instance)
 
 
-class ProductoViewSet(viewsets.ModelViewSet):
+class ProductoViewSet(ErroresScmMixin, viewsets.ModelViewSet):
     """Catálogo + stock actual.
 
     `?bajo_stock=true` lista los productos con stock_actual <= stock_minimo,
@@ -97,6 +98,7 @@ class ProductoViewSet(viewsets.ModelViewSet):
 
 
 class MovimientoInventarioViewSet(
+    ErroresScmMixin,
     mixins.CreateModelMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
