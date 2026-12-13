@@ -104,8 +104,13 @@ class ProductoSerializer(serializers.ModelSerializer):
         # estado solo a través de la baja lógica (DELETE).
         read_only_fields = ["stock_actual", "activo"]
         extra_kwargs = {
+            # Opcional: si no se envía, lo asigna services.asignar_codigo_producto.
             # La unicidad la valida validate_codigo, con un solo mensaje.
-            "codigo": {**_texto("el código del producto", max_length=True), "validators": []},
+            "codigo": {
+                **_texto("el código del producto", max_length=True),
+                "required": False,
+                "validators": [],
+            },
             "nombre": _texto("el nombre del producto", max_length=True),
             "descripcion": _texto("la descripción del producto", max_length=True),
             "precio": {
@@ -125,8 +130,9 @@ class ProductoSerializer(serializers.ModelSerializer):
     def validate_codigo(self, value):
         value = value.strip()
         # Unicidad sobre todos los productos, inactivos incluidos: un código
-        # ART dado de baja no se puede reutilizar.
-        qs = Producto.objects.filter(codigo=value)
+        # ART dado de baja no se puede reutilizar. Sin distinguir mayúsculas:
+        # "art-0001" y "ART-0001" son el mismo código.
+        qs = Producto.objects.filter(codigo__iexact=value)
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():

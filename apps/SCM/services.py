@@ -1,6 +1,8 @@
 """Lógica de negocio del módulo SCM que no encaja en un solo modelo."""
 
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.models import DecimalField, Max
+from django.db.models.functions import Cast, Substr
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
@@ -8,6 +10,12 @@ from apps.SCM.models import MovimientoInventario, Producto, Rubro
 
 SUMAN_STOCK = {MovimientoInventario.Tipo.ENTRADA, MovimientoInventario.Tipo.DEVOLUCION}
 RESTAN_STOCK = {MovimientoInventario.Tipo.SALIDA}
+
+PREFIJO_CODIGO = "ART-"
+# Es un mínimo, no un tope: después de ART-9999 sigue ART-10000.
+DIGITOS_CODIGO = 4
+# Número arbitrario que identifica el candado de asignación de códigos.
+LOCK_CODIGO_PRODUCTO = 727801
 
 
 class BajaBloqueada(APIException):
@@ -142,3 +150,37 @@ def verificar_rubro_activo(rubro: Rubro | None) -> None:
         raise serializers.ValidationError(
             {"rubro": "No se puede asignar un producto activo a un rubro inactivo."}
         )
+
+
+def asignar_codigo_producto(codigo: str | None = None) -> str:
+    """Devuelve el código con el que se va a guardar un producto nuevo.
+
+    Sin código, asigna el siguiente de la serie ART-0001, ART-0002... Con
+    código (alta manual por API), verifica que siga libre.
+
+    Debe llamarse dentro de la misma transacción atómica que guarda el
+    Producto: el candado se libera recién al terminar la transacción, así que
+    dos altas simultáneas se atienden de a una y no pueden recibir el mismo
+    código.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [LOCK_CODIGO_PRODUCTO])
+
+    if codigo:
+        if Producto.objects.filter(codigo__iexact=codigo).exists():
+            raise serializers.ValidationError(
+                {"codigo": f'Ya existe un producto con el código "{codigo}".'}
+            )
+        return codigo
+
+    # Se compara como número y no como texto ("ART-9999" > "ART-10000").
+    # Incluye los inactivos: un código dado de baja no se reutiliza.
+    ultimo = Producto.objects.filter(codigo__iregex=rf"^{PREFIJO_CODIGO}[0-9]+$").aggregate(
+        ultimo=Max(
+            Cast(
+                Substr("codigo", len(PREFIJO_CODIGO) + 1),
+                DecimalField(max_digits=50, decimal_places=0),
+            )
+        )
+    )["ultimo"]
+    return f"{PREFIJO_CODIGO}{int(ultimo or 0) + 1:0{DIGITOS_CODIGO}d}"
