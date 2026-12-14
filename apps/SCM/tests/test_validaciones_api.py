@@ -125,6 +125,8 @@ def test_codigo_duplicado_da_400(api_client, producto):
 def test_producto_sin_campos_obligatorios_da_400(api_client):
     response = api_client.post(URL_PRODUCTOS, {}, format="json")
     assert response.status_code == 400
-    assert {"codigo", "nombre"} <= set(response.data)
+    assert "nombre" in response.data
+    # El código tampoco: si no se envía, lo asigna el servidor.
+    assert "codigo" not in response.data
     # El precio ya no es obligatorio: toma 0 por defecto.
     assert "precio" not in response.data

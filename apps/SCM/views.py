@@ -80,10 +80,12 @@ class ProductoViewSet(ErroresScmMixin, viewsets.ModelViewSet):
         # El serializer ya valida rubro.activo de forma optimista (sin lock)
         # en su validate(). Esta segunda verificación, bajo select_for_update
         # y en la misma transacción que el guardado, cierra la ventana de
-        # carrera con dar_de_baja_rubro() (que toma el mismo lock).
+        # carrera con dar_de_baja_rubro() (que toma el mismo lock). El código
+        # se asigna acá por el mismo motivo: dos altas a la vez no lo repiten.
         with transaction.atomic():
             services.verificar_rubro_activo(serializer.validated_data.get("rubro"))
-            serializer.save()
+            codigo = services.asignar_codigo_producto(serializer.validated_data.get("codigo"))
+            serializer.save(codigo=codigo)
 
     def perform_update(self, serializer):
         # "activo" es read_only: esta actualización nunca lo cambia, así que
